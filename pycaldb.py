@@ -72,7 +72,9 @@ class CALDBManager(object):
         self.construct_aeff()
         if not self.quiet:
             print ('AEFF: %s' % self.aeff_files)
-        #self.construct_edisp()
+        self.construct_edisp()
+        if not self.quiet:
+            print ('EDISP: %s' % self.edisp_files)
  
     def __repr__(self):
         return "{self.__class__}\n\tCALDB: {self.CALDB}\n\tIRF  : {self.irf})".format(self=self)
@@ -184,7 +186,19 @@ class CALDBManager(object):
         raise Exception("Unable to find effective area for the irf %s." % irf)
 
     def construct_edisp(self):
-        raise NotImplementedException("No current need for this function.")
+        """ This is a stub implementation that will only return the
+        P8 EDISP files in the usual $CALDB place.
+        """
+        if not self.irf.startswith('P8'):
+            raise NotImplementedError('No implementation for <P8.')
+        # just handle Pass 8 separately for now
+        if self.irf.startswith('P8'):
+            self.available_event_types = ('FRONT','BACK','PSF0','PSF1','PSF2','PSF3')
+            self.edisp_files = [join(self.bcf,'edisp','edisp_%s_%s.fits'%(self.irf,i)) for i in ('FB','PSF')]
+        if np.all([os.path.exists(pf) for pf in self.edisp_files]):
+            return
+        else:
+            raise Exception("Could not find expected EDISP files.")
 
     def get_psf(self):
         return self.psf_files
@@ -193,4 +207,4 @@ class CALDBManager(object):
         return self.aeff_files
 
     def get_edisp(self):
-        raise NotImplementedException("No current need for this function.")
+        return self.edisp_files

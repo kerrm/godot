@@ -14,10 +14,19 @@ def psf_base(g,s,delta):
     """Implement the PSF base function; g = gamma, s = sigma (scaled), 
        delta = deviation in radians.
        
-        Operation is vectorized both in parameters and angles; return
-        is an array of shape (n_params,n_angles)."""
+       Operation is vectorized both in parameters and angles; return
+       is an array of shape (n_params,n_angles)."""
     u = 0.5 * np.outer(delta,1./s)**2
-    return (1-1./g)*(1+u/g)**(-g)
+    return (1.-1./g)*(1+u/g)**(-g)
+
+def psf_base_scalar(g,s,delta):
+    """Implement the PSF base function; g = gamma, s = sigma (scaled), 
+       delta = deviation in radians.
+       
+       Operation is only vectorized in angles; return an array of shape
+       (n_angles)."""
+    u = 0.5 * (delta*(1./s))**2
+    return (1.-1./g)*(1+u/g)**(-g)
 
 def psf_base_integral(g,s,dmax,dmin=0):
     """Integral of the PSF base function; g = gamma, s = sigma (scaled),
@@ -114,18 +123,17 @@ class CALDBPsf(object):
         idx = min(np.searchsorted(ehi,e),len(ehi) - 1)
         return self._psf_params[event_type][:,idx,:]
 
-    def __call__(self,e, event_type, delta, scale_sigma=True, density=True):
+    def __call__(self,e, event_type, delta, scale_sigma=True):
         """ Return the psf density at given energy and offset.
 
         NB this is always in units of photons / steradian.
 
         Parameters
         ----------
-        e : energy (MeV)
+        e : energy (MeV); should be a scalar
         event_type : e.g. FRONT, BACK, PSF0, ..., PSF3
-        delta : offset from PSF center (radians)
+        delta : offset from PSF center (radians); may be an array
         scale_sigma : apply energy pre-scaling
-        density : divide by "jacobian" to turn into photon density
 
         Returns
         -------
@@ -135,6 +143,15 @@ class CALDBPsf(object):
         nc,nt,gc,gt,sc,st = self.get_p(e,event_type)
         yc = psf_base(gc,sc*sf,delta)
         yt = psf_base(gt,st*sf,delta)
+        return (nc*yc + nt*yt)/sf**2
+
+    def single_density(self, e, event_type, delta, cos_idx=-1):
+        """ Return the density at a single cos(theta) bin, default on axis.
+        """
+        sf = self._scale_funcs[event_type](e)
+        nc,nt,gc,gt,sc,st = self.get_p(e,event_type)[:,cos_idx]
+        yc = psf_base_scalar(gc,sc*sf,delta)
+        yt = psf_base_scalar(gt,st*sf,delta)
         return (nc*yc + nt*yt)/sf**2
 
     def integral(self,e,event_type,dmax,dmin=0):
