@@ -204,11 +204,12 @@ class CALDBPsf(object):
         from scipy.optimize import fmin
         seeds = np.asarray([5,4,3,2.5,2,1.5,1,0.5,0.25])*self._scale_funcs[event_type](e)
         seedvals = np.asarray([self.integral(e,event_type,x) for x in seeds])
+        # select the seed along each cos/theta bin
         seeds = seeds[np.argmin(np.abs(seedvals-percent),axis=0)]
         rvals = np.full(seeds.shape,np.nan)
         for iseed,seed in enumerate(seeds):
             f = lambda x: abs(self.integral(e,event_type,x)[iseed] - percent)
-            trial = fmin(f,seed,disp=0,ftol=0.000001,xtol=0.01)
+            trial = fmin(f,seed,disp=0,ftol=0.000001,xtol=0.01)[0]
             if trial > 0:
                 rvals[iseed] = trial
         return np.degrees(rvals)
