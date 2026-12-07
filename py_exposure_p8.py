@@ -6,8 +6,6 @@ time series for a very limited patch of sky.
 This was written for Pass 7 data and has been roughly kluged to work with
 Pass 8, at least commonly used event classes.
 
-Requires: Fermi ScienceTools
-
 author(s): Matthew Kerr
 """
 from collections import deque
@@ -16,7 +14,7 @@ from os.path import join
 
 import numpy as np
 from astropy.io import fits
-from scipy.interpolate import interp1d,splrep,BSpline
+from scipy.interpolate import interp1d,splrep,BSpline,RegularGridInterpolator
 
 # fermitools
 from . import pycaldb
@@ -165,15 +163,40 @@ class InterpTable(object):
     Bilinear will automatically extrapolate past bin centers.
 
     This is largely designed for interpolation in log10(E) and cos(theta).
+
+    In order to emulate the behavior of the Fermi tools, allow for
+    explicit specification of the boundaries of the bins on the ends.
     """
 
-    def __init__(self,x,y,z):
+    def __init__(self,x,y,z,xlo=None,xhi=None,ylo=None,yhi=None):
+        """
+        Parameters
+        ----------
+        x : the nx bin centers for the x coordinates
+        y : the ny bin centers for the y coordinates
+        z : the (nx, ny) array of values to be interpolated
+        """
 
-        x0 = x[0]-(x[1]-x[0])
-        x1 = x[-1]+(x[-1]-x[-2])
+        # Add on bin centers at the boundaries and build a copy of the
+        # data in order to enable bounds-checking free operations when
+        # the input is sane.
+        if xlo is None:
+            x0 = x[0]-(x[1]-x[0])
+        else:
+            x0 = xlo
+        if xhi is None:
+            x1 = x[-1]+(x[-1]-x[-2])
+        else:
+            x1 = xhi
         x = np.concatenate(([x0],x,[x1]))
-        y0 = y[0]-(y[1]-y[0])
-        y1 = y[-1]+(y[-1]-y[-2])
+        if ylo is None:
+            y0 = y[0]-(y[1]-y[0])
+        else:
+            y0 = ylo
+        if yhi is None:
+            y1 = y[-1]+(y[-1]-y[-2])
+        else:
+            y1 = yhi
         y = np.concatenate(([y0],y,[y1]))
         z = self._augment_data(z)
 
@@ -185,31 +208,52 @@ class InterpTable(object):
         self._dx = x[1]-x[0]
         self._dy = y[1]-y[0]
 
-    def _augment_data(self,data):
-        """ Build a copy of data extrapolated by one sample."""
+    def _augment_data(self,data,extrapolate=False):
+        """ The original version extrapolated the data by one sample.
+        After inspection of the Fermi tools version, the data are simply
+        duplicated.
+
+        The original version is left but set to nondefault.
+        """
 
         d = np.empty([data.shape[0]+2,data.shape[1]+2])
 
         # copy original data into interior
         d[1:-1,1:-1] = data
 
-        # add bottom row (not corners)
-        d[0,1:-1] = data[0] - (data[1]-data[0])
+        if not extrapolate:
+            # add bottom row (not corners)
+            d[0,1:-1] = data[0]
+            # add top row (not corners)
+            d[-1,1:-1] = data[-1]
+            # add left side (not corners)
+            d[1:-1,0] = data[:,0]
+            # add right side (not corners)
+            d[1:-1,-1] = data[:,-1]
+            # corners
+            d[0,0] = data[0,0]
+            d[0,-1] = data[0,-1]
+            d[-1,0] = data[-1,0]
+            d[-1,-1] = data[-1,-1]
 
-        # add top row (not corners)
-        d[-1,1:-1] = data[-1] + (data[-1]-data[-2])
+        else:
+            # add bottom row (not corners)
+            d[0,1:-1] = data[0] - (data[1]-data[0])
 
-        # add left side (not corners)
-        d[1:-1,0] = data[:,0] - (data[:,1]-data[:,0])
+            # add top row (not corners)
+            d[-1,1:-1] = data[-1] + (data[-1]-data[-2])
 
-        # add right side (not corners)
-        d[1:-1,-1] = data[:,-1] + (data[:,-1]-data[:,-2])
+            # add left side (not corners)
+            d[1:-1,0] = data[:,0] - (data[:,1]-data[:,0])
 
-        # corners
-        d[0,0] = d[1,0] + d[0,1] - data[0,0]
-        d[0,-1] = d[1,-1] + d[0,-2] - data[0,-1]
-        d[-1,0] = d[-2,0] + d[-1,1] - data[-1,0]
-        d[-1,-1] = d[-2,-1] + d[-1,-2] - data[-1,-1]
+            # add right side (not corners)
+            d[1:-1,-1] = data[:,-1] + (data[:,-1]-data[:,-2])
+
+            # corners
+            d[0,0] = d[1,0] + d[0,1] - data[0,0]
+            d[0,-1] = d[1,-1] + d[0,-2] - data[0,-1]
+            d[-1,0] = d[-2,0] + d[-1,1] - data[-1,0]
+            d[-1,-1] = d[-2,-1] + d[-1,-2] - data[-1,-1]
 
         return d
 
@@ -771,8 +815,8 @@ class EfficiencyCorrection(object):
 
         Parameters
         ----------
-        e : energy (MeV)
-        ltfrac : livetime fraction [0-1]
+        e : energy (MeV); scalar
+        ltfrac : livetime fraction [0-1]; array
         event_type : e.g. FRONT, BACK, PSF0, ..., PSF3
         """
         loge = np.log10(e)
@@ -782,7 +826,8 @@ class EfficiencyCorrection(object):
 
 class EffectiveArea(object):
 
-    def __init__(self,irf=DEFAULT_IRF,CALDB=None):
+    def __init__(self,irf=DEFAULT_IRF,CALDB=None,
+            use_new_interpolator=False):
         """ Encapsulate reading the Fermi-LAT effective area.
 
         Parameters
@@ -798,6 +843,7 @@ class EffectiveArea(object):
         self._aeffs = dict()
         self._p0tabs = dict()
         self._p1tabs = dict()
+        self._newintp = use_new_interpolator
         for hdu in hdus:
             for table in hdu:
                 dat = table.data
@@ -821,7 +867,12 @@ class EffectiveArea(object):
                     # convert to cm^2 and swap to energy/cos(theta) order
                     ae = ae.transpose()*1e4
                     self._aeffs[event_type] = [elo,ehi,clo,chi,ae]
-                    self._aetabs[event_type] = InterpTable(ecens,ccens,ae)
+                    if self._newintp:
+                        self._aetabs[event_type] = RegularGridInterpolator([ecens,ccens],ae,method='slinear',bounds_error=False,fill_value=None)
+                    else:
+                        # These edge values are included to make the behavior consistent with the Fermi tools
+                        self._aetabs[event_type] = InterpTable(
+                                ecens,ccens,ae,xlo=0,xhi=10,ylo=-1,yhi=1)
 
                 elif table.name.startswith('PHI_DEPENDENCE'):
                     event_type = table.name.split('_')[-1]
@@ -853,7 +904,7 @@ class EffectiveArea(object):
         e : energy (MeV)
         ctheta : cosine incidence angle
         event_type : e.g. FRONT, BACK, PSF0, ..., PSF3
-        phi : azimuthal angle mod pi/2 (rad)
+        phi : azimuthal angle mod pi/2 (radians)
         bilinear : use bilinear interpolation for effective area calc
 
         e and ctheta must be the same shape, or one must be a scalar.
@@ -862,7 +913,18 @@ class EffectiveArea(object):
         c = np.atleast_1d(ctheta)
         if (len(e) > 1) and (len(c) > 1):
             assert(len(e)==len(c))
-        aeff = self._aetabs[event_type](e,c,bilinear=bilinear)
+        if self._newintp:
+            if len(e) != len(c):
+                if len(e) == 1:
+                    e = np.asarray([e[0]]*len(c))
+                elif len(c) == 1:
+                    c = np.asarray([c[0]]*len(e))
+                else:
+                    raise ValueError()
+            XY = np.asarray([e,c]).T
+            aeff = self._aetabs[event_type](XY)
+        else:
+            aeff = self._aetabs[event_type](e,c,bilinear=bilinear)
         return aeff * self._phi_mod(e,c,phi,event_type)
 
     def image(self,event_types=['FRONT','BACK'],logea=False,fig_base=2,ctheta=0.99,show_image=False):

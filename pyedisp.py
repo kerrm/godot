@@ -27,6 +27,8 @@ class EDISPScaleFunc():
     def __call__(self,e,c):
         # scaling is in "logE" and cos(theta).  Presumably logE is
         # log10(E/1MeV).
+        # (Yes, I verified this definition of LogE in Edisp3.cxx in the
+        # FermiTools/irfs repository.)
         e = np.log10(e)
         c0,c1,c2,c3,c4,c5 = self._p
         return c0*e**2 + \
